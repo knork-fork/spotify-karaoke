@@ -45,6 +45,13 @@ function createSession(dir, { id, title, startedAt }) {
       }
       if (changed) save();
     },
+    // Where in the song this session's audio time 0 is, and the song length (for the phones' progress bar).
+    setSong(offsetMs, durationMs) {
+      if (meta.songOffsetMs === offsetMs && meta.songDurationMs === durationMs) return;
+      meta.songOffsetMs = offsetMs;
+      meta.songDurationMs = durationMs;
+      save();
+    },
     close(ms) {
       closeOpen(Math.round(ms));
       meta.endedAt = Date.now();

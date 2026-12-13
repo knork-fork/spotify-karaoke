@@ -7,6 +7,7 @@ const { pageAt, rewritePage } = require('./ogg');
 const PORT = Number(process.env.PORT) || 3000;
 // How far behind the app every browser plays. Global (not per client): late joiners land on the same moment.
 const DELAY_MS = Number(process.env.KARAOKE_DELAY_MS) || 5000;
+const LEAD_MS = Number(process.env.KARAOKE_LYRICS_LEAD_MS) || 0; // lyrics shown this much earlier than audio time
 const RESOURCES = path.resolve(process.env.KARAOKE_OUTPUT_DIR || path.join(__dirname, '..', '..', 'resources'));
 const SESSIONS = path.join(RESOURCES, 'sessions');
 const PUBLIC = path.join(__dirname, '..', 'public');
@@ -18,7 +19,7 @@ const clients = new Set();
 let sessions = []; // newest KEEP lyrics.json contents, ascending by id (= start time)
 let signature = '[]';
 
-const message = (withSessions) => `data: ${JSON.stringify({ now: Date.now(), delayMs: DELAY_MS, ...(withSessions && { sessions }) })}\n\n`;
+const message = (withSessions) => `data: ${JSON.stringify({ now: Date.now(), delayMs: DELAY_MS, lyricsLeadMs: LEAD_MS, ...(withSessions && { sessions }) })}\n\n`;
 
 // The listener writes lyrics.json atomically (rename), so polling it never sees a partial file. Polling is enough
 // because browsers play DELAY_MS behind anyway.

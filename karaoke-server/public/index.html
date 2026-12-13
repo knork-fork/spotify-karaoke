@@ -9,12 +9,20 @@
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
   #stage { height: 100%; display: flex; flex-direction: column; justify-content: center;
     gap: .6em; padding: 0 5vw; box-sizing: border-box; text-align: center; font-size: clamp(22px, 7vw, 56px); }
-  .line { line-height: 1.2; font-weight: 600; opacity: .35; overflow-wrap: anywhere; }
+  .line { position: relative; padding: 0 1em; line-height: 1.2; font-weight: 600; opacity: .35; overflow-wrap: anywhere; }
   .line[data-d="1"], .line[data-d="-1"] { opacity: .6; }
   .line[data-d="3"], .line[data-d="-3"] { opacity: .2; }
   .line.cur { opacity: .6; }
+  /* "get ready" dots either side of the next line: --k goes 0..1 as the line gets close */
+  .line.soon::before, .line.soon::after { content: ''; position: absolute; top: 50%; transform: translateY(-50%); border-radius: 50%; background: #1ed760;
+    width: calc(.12em + var(--k, 0) * .5em); height: calc(.12em + var(--k, 0) * .5em); }
+  .line.soon::before { left: .15em; }
+  .line.soon::after { right: .15em; }
   .line.lit { opacity: 1; color: #1ed760; font-size: 1.35em; font-weight: 800; }
   #title { position: fixed; top: 8px; left: 0; right: 0; text-align: center; font-size: 14px; opacity: .5; padding: 0 28px; }
+  #progress { position: fixed; top: 32px; left: 5vw; right: 5vw; display: flex; align-items: center; gap: 10px; font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
+  #bar { flex: 1; height: 5px; border-radius: 3px; background: #333; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #1ed760; }
   #wait { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #000; text-align: center; padding: 0 5vw; }
   #count { font-size: 30vmin; font-weight: 800; line-height: 1; color: #1ed760; }
   #msg { font-size: clamp(18px, 5vw, 32px); opacity: .7; margin-top: .4em; }
@@ -26,6 +34,7 @@
 </head>
 <body>
 <div id="title"></div>
+<div id="progress" hidden><span id="tpos"></span><div id="bar"><div id="fill"></div></div><span id="tdur"></span></div>
 <div id="stage"></div>
 <div id="wait"><div id="count"></div><div id="msg"></div><div id="next"></div></div>
 <button id="sound" type="button"></button>
@@ -34,10 +43,10 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const player = $('player');
-  const BEFORE = 3, AFTER = 4;
+  const BEFORE = 3, AFTER = 4, SOON_MS = 3000; // SOON_MS must stay below the delay: the page can't know further ahead
 
   // ---- clock: server time = Date.now() + skew. The best sample is the one with the least network delay = the largest skew.
-  let skew = null, samples = [], delayMs = 5000, sessions = [];
+  let skew = null, samples = [], delayMs = 5000, leadMs = 0, sessions = [];
   const serverNow = () => Date.now() + skew;
 
   const es = new EventSource('/events');
@@ -47,6 +56,7 @@
     if (samples.length > 10) samples.shift();
     skew = Math.max(...samples);
     if (d.delayMs) delayMs = d.delayMs;
+    if (d.lyricsLeadMs != null) leadMs = d.lyricsLeadMs;
     if (d.sessions) sessions = d.sessions;
   };
 
@@ -111,22 +121,40 @@
     $('msg').textContent = msg;
     $('next').textContent = next || '';
     $('title').textContent = '';
+    $('progress').hidden = true;
     showStage('wait', () => {});
+  }
+  const mmss = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+  function renderProgress(s, audioMs) {
+    const ok = s.songOffsetMs != null && s.songDurationMs > 0;
+    $('progress').hidden = !ok;
+    if (!ok) return;
+    const pos = Math.min(s.songDurationMs, s.songOffsetMs + audioMs);
+    $('tpos').textContent = mmss(pos);
+    $('tdur').textContent = mmss(s.songDurationMs);
+    $('fill').style.width = (100 * pos / s.songDurationMs) + '%';
   }
   function renderSong(s, audioMs) {
     $('wait').hidden = true;
     $('title').textContent = s.title || '';
+    renderProgress(s, serverNow() - delayMs - s.startedAt);
     if (!s.lines.length) return showStage('nolyrics' + s.id, (st) => { const d = document.createElement('div'); d.className = 'line cur'; d.textContent = 'No lyrics for this song'; st.appendChild(d); });
-    const { index, lit } = Lyrics.activeAt(s.events, audioMs);
-    showStage(`${s.id}|${index}|${lit}|${s.lines.length}`, (st) => {
+    const t = audioMs + leadMs;
+    const { index, lit } = Lyrics.activeAt(s.events, t);
+    // The next line starts within SOON_MS: dots either side of it (even while the current line is still lit).
+    const nx = Lyrics.upcoming(s.events, t);
+    const soon = nx && nx.from - t <= SOON_MS ? nx : null;
+    showStage(`${s.id}|${index}|${lit}|${s.lines.length}|${soon ? soon.i : -1}`, (st) => {
       for (const l of Lyrics.windowAround(s.lines, index, BEFORE, AFTER)) {
         const el = document.createElement('div');
-        el.className = 'line' + (l.offset === 0 && index >= 0 ? (lit ? ' lit' : ' cur') : '');
+        el.className = 'line' + (l.offset === 0 && index >= 0 ? (lit ? ' lit' : ' cur') : '') + (soon && l.offset === soon.i - Math.max(index, 0) ? ' soon' : '');
         el.dataset.d = l.offset;
         el.textContent = l.text; // textContent: lyrics are untrusted scraped page text
         st.appendChild(el);
       }
     });
+    const el = soon && document.querySelector('.line.soon');
+    if (el) el.style.setProperty('--k', String(1 - (soon.from - t) / SOON_MS));
   }
 
   function step() {
@@ -139,9 +167,9 @@
       if (s.durationMs != null) return finish(true);
       if (!cur.playing) return;
       const audioMs = cur.from + player.currentTime * 1000;
-      // Keep exactly delayMs behind: nudge the speed by 3% when more than 80 ms off (ignore huge errors: not fixable by speed).
+      // Hold the delay by nudging the speed 2% only when clearly off (time-stretching is audible, so be lazy); ignore huge errors.
       const err = audioMs - (T - s.startedAt);
-      player.playbackRate = Math.abs(err) > 2000 || Math.abs(err) < 30 ? 1 : err < -80 ? 1.03 : err > 80 ? 0.97 : player.playbackRate;
+      player.playbackRate = Math.abs(err) > 2000 || Math.abs(err) < 60 ? 1 : err < -250 ? 1.02 : err > 250 ? 0.98 : player.playbackRate;
       return renderSong(s, audioMs);
     }
     if (Date.now() < blockedUntil) return;
@@ -151,6 +179,41 @@
     if (next) return setWait(Math.ceil((next.startedAt - T) / 1000), 'Starting in', next.title);
     setWait('', 'Waiting for a song to play…');
   }
+  // ---- keep the screen on. The Wake Lock API only exists in secure contexts (https or localhost), so over plain http on the
+  // LAN it is missing on phones: fall back to the NoSleep trick, a tiny muted video playing from a canvas (phones don't
+  // sleep while a video plays).
+  let wakeLock = null;
+  async function keepAwake() {
+    if (!navigator.wakeLock) return false;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+      return true;
+    } catch { return false; }
+  }
+  function sleepBlockerVideo() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 2;
+    const ctx = c.getContext('2d');
+    let n = 0;
+    setInterval(() => { ctx.fillStyle = n++ % 2 ? '#000' : '#010101'; ctx.fillRect(0, 0, 2, 2); }, 500); // frames must change to keep the stream alive
+    const v = document.createElement('video');
+    v.setAttribute('playsinline', '');
+    v.muted = true;
+    v.srcObject = c.captureStream(2);
+    v.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:.01;pointer-events:none';
+    document.body.appendChild(v);
+    const go = () => v.play().catch(() => {}); // may need a tap on some browsers
+    go();
+    for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, go, { passive: true });
+  }
+  if (navigator.wakeLock) {
+    keepAwake();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !wakeLock) keepAwake(); }); // the lock is dropped when the tab is hidden
+  } else if (HTMLCanvasElement.prototype.captureStream) {
+    sleepBlockerVideo();
+  }
+
   setInterval(step, 100);
   step();
 </script>

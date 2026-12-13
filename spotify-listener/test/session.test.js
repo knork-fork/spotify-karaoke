@@ -36,3 +36,11 @@ test('different lyrics reset the events', () => {
   s.setLyrics('**X**\nY\n', 20);
   assert.deepStrictEqual(s.meta.events, [{ i: 0, from: 20, to: null }]);
 });
+
+test('setSong stores the song offset and length', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sess-'));
+  const s = createSession(dir, { id: 1, title: 't', startedAt: 1 });
+  s.setSong(12000, 210000);
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'lyrics.json'), 'utf8'));
+  assert.deepStrictEqual([m.songOffsetMs, m.songDurationMs], [12000, 210000]);
+});

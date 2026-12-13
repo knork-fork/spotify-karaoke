@@ -62,6 +62,20 @@ const reconcile = () => { queue = queue.then(applyRecording).catch((e) => consol
 
 ipcMain.on('toggle-mute', () => { if (audioOk) audio.setMuted(!audio.isMuted()); });
 
+// Song position (Spotify's own timer, 1 s resolution) vs audio time gives the offset of this session inside the song.
+// The first sample is rough (+-1 s); the moment the displayed second ticks over is accurate to a poll, so refine once then.
+function trackSong(s) {
+  const a = audio.audioMs();
+  if (!recording || a == null || s.positionMs == null || !track || recording.key !== track.key || !s.playing) return;
+  if (recording.lastPos === s.positionMs) return;
+  const first = recording.lastPos === undefined;
+  recording.lastPos = s.positionMs;
+  if (first || !recording.refined) {
+    recording.setSong(Math.round(s.positionMs - a), s.durationMs);
+    if (!first) recording.refined = true;
+  }
+}
+
 ipcMain.on('now-playing', (_e, s) => {
   now = s;
   const key = s.title ? `${s.artist}|${s.title}` : null;
@@ -70,6 +84,7 @@ ipcMain.on('now-playing', (_e, s) => {
     console.log('[song]', track.label);
   }
   reconcile();
+  trackSong(s);
 });
 
 app.whenReady().then(async () => {

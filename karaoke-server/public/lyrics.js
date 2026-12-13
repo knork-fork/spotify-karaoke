@@ -22,5 +22,10 @@
     return lines.slice(from, Math.min(lines.length, c + after + 1)).map((text, k) => ({ text, offset: from + k - c }));
   }
 
-  return { activeAt, windowAround };
+  // The next event starting after t (null if none known yet).
+  function upcoming(events, t) {
+    return events.find((e) => e.from > t) || null;
+  }
+
+  return { activeAt, windowAround, upcoming };
 });

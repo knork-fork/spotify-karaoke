@@ -7,6 +7,7 @@ services:
       PORT: "3000"
       KARAOKE_OUTPUT_DIR: /resources
       KARAOKE_DELAY_MS: ${KARAOKE_DELAY_MS:-5000}
+      KARAOKE_LYRICS_LEAD_MS: ${KARAOKE_LYRICS_LEAD_MS:-0}
     volumes:
       - ./karaoke-server:/app
       - ./resources:/resources:ro

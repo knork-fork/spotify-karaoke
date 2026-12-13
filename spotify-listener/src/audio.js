@@ -56,7 +56,7 @@ async function start(file) {
   const rec = spawn('parec', ['-d', `${SINK}.monitor`, '--format=s16le', '--rate=44100', '--channels=2', '--latency-msec=50'],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   const enc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 's16le', '-ar', '44100', '-ac', '2', '-i', '-',
-    '-c:a', 'libopus', '-b:a', '128k', '-application', 'lowdelay', '-page_duration', '20000', '-flush_packets', '1', file], { stdio: ['pipe', 'ignore', 'inherit'] });
+    '-c:a', 'libopus', '-b:a', '128k', '-page_duration', '20000', '-flush_packets', '1', file], { stdio: ['pipe', 'ignore', 'inherit'] });
   const state = { rec, lastSoundAt: 0, bytes: 0 };
   // Chromium keeps feeding silence while paused, so "samples arriving" says nothing: look at the level.
   rec.stdout.on('data', (buf) => {
