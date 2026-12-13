@@ -30,7 +30,7 @@ npm install
 npm start
 ```
 
-Log in to Spotify in the window that opens and play a song. The captured track info, lyrics and audio are written to `resources/`.
+Log in to Spotify in the window that opens, open a song and switch to lyrics mode, then play it. The lyrics are read from the screen, so they must stay visible while the song plays. Songs without time-synced lyrics (plain, non-timestamped lyrics or none at all) won't work. The captured track info, lyrics and audio are written to `resources/`.
 
 If the app crashes on start with a GPU error, use `npm run start:safe` instead.
 
