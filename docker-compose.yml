@@ -1,0 +1,24 @@
+services:
+  karaoke-server:
+    image: node:18-alpine
+    working_dir: /app
+    command: npm start
+    environment:
+      PORT: "3000"
+      KARAOKE_OUTPUT_DIR: /resources
+      KARAOKE_DELAY_MS: ${KARAOKE_DELAY_MS:-5000}
+    volumes:
+      - ./karaoke-server:/app
+      - ./resources:/resources:ro
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  # Listener unit tests (pure modules only; the Electron app itself runs on the host). Run: docker compose run --rm listener-tests
+  listener-tests:
+    profiles: [tools]
+    image: node:18-alpine
+    working_dir: /app
+    command: node --test test/
+    volumes:
+      - ./spotify-listener:/app

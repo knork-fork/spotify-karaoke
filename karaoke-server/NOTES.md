@@ -7,14 +7,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working on anyt
 - **Server**: receives lyrics + audio from the Electron app (`spotify-listener/`) and streams them to browser clients. Local-only, so there is a single room/channel.
 - **Phone frontend**: a web page opened on a phone that shows lyrics and can optionally play the audio. The mute/unmute choice is persisted client-side in localStorage.
 
-Status: **concept only, no code yet.** Don't assume or invent stack, endpoints, message formats or names without asking the user.
+Status: **implemented: timed lyrics + audio, played `KARAOKE_DELAY_MS` behind the app.** The Electron app does not send anything; the server reads `../resources/sessions/` (see `spotify-listener/NOTES.md`). Don't invent more endpoints/protocol without asking.
 
-Decided: single room, no accounts; localStorage for the mute choice.
-Undecided: stack, ports, transport/streaming protocol.
+Decided: single room, no accounts; localStorage for the mute choice; zero-dependency Node 18.
 
 ## Commands
 
-None yet.
+Everything runs in Docker (never run npm/node on the host) (`docker-compose.yml` at the repo root, `node:18-alpine`, no image build, no host npm): `docker compose up -d karaoke-server` (port 3000), `docker compose run --rm --no-deps karaoke-server npm test`.
 
 ## Definition of done
 
@@ -27,7 +26,13 @@ A task here is done only when:
 
 ## Architecture
 
-- Single room by design (local-only): don't add room/session/auth concepts.
+- Single room by design (local-only): don't add room/session/auth concepts to the *product* (a "session" below is just one stretch of playback).
+- **Global delay**: `KARAOKE_DELAY_MS` (root `.env`, default 5000, passed by compose) is how far every browser plays behind the app. It is global, not per client: a late joiner is placed on the same moment (`T = serverNow - delay`) by joining the covering session at audio time `T - startedAt`, not by waiting for the next song. Browser and app timelines never meet on the wall clock except via `startedAt`.
+- `src/server.js`: polls `resources/sessions/` every 200 ms (atomic renames by the listener make that safe; no `fs.watch`, the delay hides the latency) and pushes `{now, delayMs, sessions}` (last 3 `lyrics.json`s) over SSE `/events`, plus a time-only message every 3 s. `GET /audio/<id>?from=<ms>` streams that session's Ogg/Opus from audio time `from` and follows the file while the session is live, ending when `endedAt` is set.
+- Mid-song start works by cutting at an Ogg page and rewriting granule positions, page sequence numbers and CRCs (`src/ogg.js`) so the browser sees a fresh stream whose t=0 is `from` (a page is 20 ms, so up to 20 ms off). A bare `<audio>` can't read response headers, so the client relies on that exact t=0 = `from` contract.
+- `public/index.html`: one rule drives everything: find the live session started before `T` (a closed session is never played, and is dropped immediately if playing, so a song change or pause restarts the countdown instead of playing out the delayed tail; the last `delay` of a song that ends naturally is cut for the same reason), else count down to the next one (that is the "Starting in N" screen on song start and on unpause), else wait. Lyrics follow `player.currentTime` (+ `from`), never wall clock. Clock offset to the server = largest `now - Date.now()` sample (least network delay). `playbackRate` is nudged ±3 % when >80 ms off target to hold the delay; `startLatency` (measured) is added to `from`. Mute = `player.muted` (stream keeps running, stays in sync), stored in localStorage `karaoke-muted`; playback always starts muted (the only autoplay browsers allow) and the first tap anywhere unmutes it, so there is no join gate.
+- `public/lyrics.js` is shared by the browser and tests. Lyrics are untrusted scraped text: use `textContent`.
+- Not verified in a real browser by tests (no browser in the container): check the page by hand after audio/timeline changes.
 
 ## Keeping this file current
 

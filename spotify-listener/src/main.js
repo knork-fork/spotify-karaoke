@@ -3,13 +3,14 @@ const path = require('path');
 
 // Config lives in the repo-root .env. Loaded first: other modules read process.env when required. Real env vars win.
 try { process.loadEnvFile(path.resolve(__dirname, '..', '..', '.env')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-const SCRAPE_INTERVAL_MS = Number(process.env.LYRICS_SCRAPE_INTERVAL_MS) > 0 ? Number(process.env.LYRICS_SCRAPE_INTERVAL_MS) : 500;
+const SCRAPE_INTERVAL_MS = Number(process.env.LYRICS_SCRAPE_INTERVAL_MS) > 0 ? Number(process.env.LYRICS_SCRAPE_INTERVAL_MS) : 150;
 
 const out = require('./output');
 const audio = require('./audio');
 const { isTrackUrl } = require('./track');
 const { showLyrics } = require('./show-lyrics');
 const { startLiveLyrics } = require('./live-lyrics');
+const { createSession } = require('./session');
 
 const audioOk = audio.setup(); // must run before Chromium starts its audio service
 const { ipcMain } = require('electron');
@@ -33,25 +34,42 @@ function status() {
   };
 }
 
-async function onTrackChange(s, key) {
-  // Set state synchronously: now-playing events keep arriving while we await below.
-  track = key ? { key, label: `${s.artist} – ${s.title}` } : null;
-  if (track) console.log('[song]', track.label);
-  await audio.stop();
-  if (track && track.key === key && audioOk) {
-    await audio.start(out.audioPath());
+// One recording session per uninterrupted stretch of playback: a new one starts on song change and on unpause, the
+// old one is closed on song change and on pause. The browser restarts its countdown for each.
+let recording = null;
+let queue = Promise.resolve();
+async function applyRecording() {
+  for (;;) { // state can change while we await, so re-evaluate until it matches
+    const want = audioOk && track && now && now.playing ? track : null;
+    if ((want ? want.key : null) === (recording ? recording.key : null)) return;
+    if (recording) {
+      const s = recording;
+      recording = null;
+      s.close(await audio.stop());
+      console.log('[session] end', s.meta.title);
+      continue;
+    }
+    out.pruneSessions(4);
+    const startedAt = Date.now();
+    const s = createSession(out.sessionDir(startedAt), { id: startedAt, title: want.label, startedAt });
+    s.key = want.key;
+    await audio.start(s.audioFile);
+    recording = s;
+    console.log('[session] start', want.label);
   }
 }
+const reconcile = () => { queue = queue.then(applyRecording).catch((e) => console.warn('[session]', e.message)); };
 
 ipcMain.on('toggle-mute', () => { if (audioOk) audio.setMuted(!audio.isMuted()); });
 
-ipcMain.on('now-playing', async (_e, s) => {
-  const key = s.title ? `${s.artist}|${s.title}` : null;
+ipcMain.on('now-playing', (_e, s) => {
   now = s;
-  if (key !== (track && track.key)) {
-    if (!key) return; // transient empty read between songs: keep the previous one
-    await onTrackChange(s, key);
+  const key = s.title ? `${s.artist}|${s.title}` : null;
+  if (key && key !== (track && track.key)) { // empty reads between songs keep the previous song
+    track = { key, label: `${s.artist} – ${s.title}` };
+    console.log('[song]', track.label);
   }
+  reconcile();
 });
 
 app.whenReady().then(async () => {
@@ -82,7 +100,12 @@ app.whenReady().then(async () => {
   page.webContents.loadURL(HOME_URL);
 
   // lyrics.txt follows whatever lyric rows are on screen (any page). On song pages we also open the lyrics view.
-  startLiveLyrics(page.webContents, out.writeLyricsText, { intervalMs: SCRAPE_INTERVAL_MS, onFound: (f) => { lyricsFound = f; console.log('[live] lyrics', f ? 'found, writing lyrics.txt' : 'not on screen'); } });
+  let lastText = null;
+  const onLyrics = (text, at) => {
+    if (text !== lastText) { lastText = text; out.writeLyricsText(text); }
+    if (recording && at != null) recording.setLyrics(text, at);
+  };
+  startLiveLyrics(page.webContents, onLyrics, { intervalMs: SCRAPE_INTERVAL_MS, clock: audio.audioMs, onFound: (f) => { lyricsFound = f; console.log('[live] lyrics', f ? 'found, writing lyrics.txt' : 'not on screen'); } });
 
   let navId = 0, handledPage = null;
   const onNavigate = async (url) => {
@@ -111,7 +134,9 @@ let quitting = false;
 app.on('before-quit', async (e) => {
   if (quitting) return;
   e.preventDefault(); quitting = true;
-  await audio.stop();
+  await queue.catch(() => {});
+  const ms = await audio.stop();
+  if (recording) recording.close(ms);
   audio.teardown();
   app.exit(0);
 });

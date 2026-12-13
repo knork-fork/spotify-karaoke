@@ -1,4 +1,6 @@
-// Polls the rendered lyrics container and reports lyrics.txt content whenever it changes.
+// Polls the rendered lyrics container and reports the lyrics.txt content on every poll (callers dedupe: a new recording
+// session needs the current state even if nothing changed). `clock()` (optional) is sampled around each read; the
+// midpoint is passed as the second argument = when the highlight was seen.
 const { pickHighlight, toText } = require('./lyrics-text');
 
 // Runs in the page. Finds the lyric rows in whatever view is showing them (song page, fullscreen lyrics, ...) by appearance:
@@ -35,18 +37,19 @@ const READ = (minFontPx) => `(() => {
 
 const MIN_LYRIC_FONT_PX = 24;
 
-function startLiveLyrics(webContents, onText, { intervalMs = 500, onFound = () => {} } = {}) {
-  let last = null, found = null, stopped = false, busy = false;
+function startLiveLyrics(webContents, onText, { intervalMs = 150, onFound = () => {}, clock = () => null } = {}) {
+  let found = null, stopped = false, busy = false;
   const setFound = (f) => { if (f !== found) { found = f; onFound(f); } };
   const timer = setInterval(async () => {
     if (stopped || busy || webContents.isDestroyed()) return;
     busy = true;
     try {
+      const t0 = clock();
       const rows = await webContents.executeJavaScript(READ(MIN_LYRIC_FONT_PX)).catch(() => null);
+      const t1 = clock();
       setFound(!!rows);
       if (!rows) return;
-      const text = toText(rows, pickHighlight(rows));
-      if (text !== last) { last = text; onText(text); }
+      onText(toText(rows, pickHighlight(rows)), t0 == null || t1 == null ? null : (t0 + t1) / 2);
     } finally { busy = false; }
   }, intervalMs);
   return () => { stopped = true; clearInterval(timer); };

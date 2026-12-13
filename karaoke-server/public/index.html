@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Karaoke</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #stage { height: 100%; display: flex; flex-direction: column; justify-content: center;
+    gap: .6em; padding: 0 5vw; box-sizing: border-box; text-align: center; font-size: clamp(22px, 7vw, 56px); }
+  .line { line-height: 1.2; font-weight: 600; opacity: .35; overflow-wrap: anywhere; }
+  .line[data-d="1"], .line[data-d="-1"] { opacity: .6; }
+  .line[data-d="3"], .line[data-d="-3"] { opacity: .2; }
+  .line.cur { opacity: .6; }
+  .line.lit { opacity: 1; color: #1ed760; font-size: 1.35em; font-weight: 800; }
+  #title { position: fixed; top: 8px; left: 0; right: 0; text-align: center; font-size: 14px; opacity: .5; padding: 0 28px; }
+  #wait { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #000; text-align: center; padding: 0 5vw; }
+  #count { font-size: 30vmin; font-weight: 800; line-height: 1; color: #1ed760; }
+  #msg { font-size: clamp(18px, 5vw, 32px); opacity: .7; margin-top: .4em; }
+  #next { font-size: clamp(16px, 4vw, 24px); opacity: .5; margin-top: .6em; }
+  button { font: inherit; font-size: 20px; padding: 14px 28px; border-radius: 999px; border: 1px solid #555; background: #111; color: #fff; }
+  #sound { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); font-size: 18px; padding: 10px 22px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="title"></div>
+<div id="stage"></div>
+<div id="wait"><div id="count"></div><div id="msg"></div><div id="next"></div></div>
+<button id="sound" type="button"></button>
+<audio id="player" preload="auto"></audio>
+<script src="/lyrics.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const player = $('player');
+  const BEFORE = 3, AFTER = 4;
+
+  // ---- clock: server time = Date.now() + skew. The best sample is the one with the least network delay = the largest skew.
+  let skew = null, samples = [], delayMs = 5000, sessions = [];
+  const serverNow = () => Date.now() + skew;
+
+  const es = new EventSource('/events');
+  es.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+    samples.push(d.now - Date.now());
+    if (samples.length > 10) samples.shift();
+    skew = Math.max(...samples);
+    if (d.delayMs) delayMs = d.delayMs;
+    if (d.sessions) sessions = d.sessions;
+  };
+
+  // ---- sound: browsers only allow *muted* autoplay, so playback always starts and stays in sync; sound switches on at
+  // the first tap anywhere (unmuting an already playing element is allowed). The mute choice persists.
+  let muted = localStorage.getItem('karaoke-muted') === '1';
+  let activated = !!(navigator.userActivation && navigator.userActivation.hasBeenActive);
+  function paintSound() {
+    player.muted = muted || !activated;
+    $('sound').textContent = muted ? '🔇 Sound off' : activated ? '🔊 Sound on' : '🔇 Tap for sound';
+  }
+  const activate = () => { if (!activated) { activated = true; paintSound(); } };
+  for (const ev of ['pointerdown', 'keydown', 'touchend']) document.addEventListener(ev, activate, { once: false, passive: true });
+  $('sound').onclick = () => {
+    if (!activated && !muted) return activate(); // the first tap just turns sound on
+    muted = !muted;
+    localStorage.setItem('karaoke-muted', muted ? '1' : '0');
+    activate();
+    paintSound();
+  };
+  paintSound();
+
+  // ---- playback. Everything is derived from one rule: the moment being played is T = serverNow - delayMs. A session
+  // covers T if it started before T and has not ended before T; we join it at audio time T - startedAt, wherever that is.
+  const done = new Set();
+  let cur = null;          // { s, from, t0, playing }
+  let startLatency = 250;  // ms between asking for audio and hearing it; added to `from` so we land on T, not behind it
+  let blockedUntil = 0;
+
+  function finish(finished) {
+    if (!cur) return;
+    if (finished) done.add(cur.s.id); else blockedUntil = Date.now() + 1000;
+    cur = null;
+    player.removeAttribute('src');
+    player.load();
+    player.playbackRate = 1;
+  }
+  player.addEventListener('playing', () => { if (cur && !cur.playing) { cur.playing = true; startLatency = Math.min(1500, Math.max(50, Date.now() - cur.t0)); } });
+  player.addEventListener('ended', () => finish(true));
+  player.addEventListener('error', () => { if (cur) finish(false); });
+
+  function begin(s, T) {
+    const from = Math.max(0, Math.round(T + startLatency - s.startedAt));
+    cur = { s, from, t0: Date.now(), playing: false };
+    player.src = `/audio/${s.id}?from=${from}`;
+    player.playbackRate = 1;
+    player.play().catch(() => finish(false)); // retried after a second
+  }
+
+  // ---- rendering
+  let shown = null;
+  function showStage(key, build) {
+    if (key === shown) return;
+    shown = key;
+    const stage = $('stage');
+    stage.textContent = '';
+    build(stage);
+  }
+  function setWait(count, msg, next) {
+    $('wait').hidden = false;
+    $('count').textContent = count;
+    $('msg').textContent = msg;
+    $('next').textContent = next || '';
+    $('title').textContent = '';
+    showStage('wait', () => {});
+  }
+  function renderSong(s, audioMs) {
+    $('wait').hidden = true;
+    $('title').textContent = s.title || '';
+    if (!s.lines.length) return showStage('nolyrics' + s.id, (st) => { const d = document.createElement('div'); d.className = 'line cur'; d.textContent = 'No lyrics for this song'; st.appendChild(d); });
+    const { index, lit } = Lyrics.activeAt(s.events, audioMs);
+    showStage(`${s.id}|${index}|${lit}|${s.lines.length}`, (st) => {
+      for (const l of Lyrics.windowAround(s.lines, index, BEFORE, AFTER)) {
+        const el = document.createElement('div');
+        el.className = 'line' + (l.offset === 0 && index >= 0 ? (lit ? ' lit' : ' cur') : '');
+        el.dataset.d = l.offset;
+        el.textContent = l.text; // textContent: lyrics are untrusted scraped page text
+        st.appendChild(el);
+      }
+    });
+  }
+
+  function step() {
+    if (skew === null) return setWait('', 'Connecting…');
+    const T = serverNow() - delayMs;
+    if (cur) {
+      const s = sessions.find((x) => x.id === cur.s.id) || cur.s;
+      // The app closed this session (song change or pause): drop it now instead of playing out the delayed tail, so the
+      // next session gets its countdown.
+      if (s.durationMs != null) return finish(true);
+      if (!cur.playing) return;
+      const audioMs = cur.from + player.currentTime * 1000;
+      // Keep exactly delayMs behind: nudge the speed by 3% when more than 80 ms off (ignore huge errors: not fixable by speed).
+      const err = audioMs - (T - s.startedAt);
+      player.playbackRate = Math.abs(err) > 2000 || Math.abs(err) < 30 ? 1 : err < -80 ? 1.03 : err > 80 ? 0.97 : player.playbackRate;
+      return renderSong(s, audioMs);
+    }
+    if (Date.now() < blockedUntil) return;
+    const covering = sessions.find((s) => !done.has(s.id) && s.startedAt <= T && s.durationMs == null);
+    if (covering) return begin(covering, T);
+    const next = sessions.find((s) => !done.has(s.id) && s.startedAt > T);
+    if (next) return setWait(Math.ceil((next.startedAt - T) / 1000), 'Starting in', next.title);
+    setWait('', 'Waiting for a song to play…');
+  }
+  setInterval(step, 100);
+  step();
+</script>
+</body>
+</html>

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A local-network "karaoke" app that syncs everyone's Spotify: one host plays Spotify, and phones on the same network see timestamped lyrics (and optionally hear the audio) in sync. The folder name is not the app's name; no name is chosen yet.
 
-**Status: `spotify-listener/` (Electron) has a collector writing to `resources/`; `karaoke-server/` has no code yet.** Server stack, ports and transport are undecided.
+**Status: `spotify-listener/` (Electron) has a collector writing to `resources/`; `karaoke-server/` plays the recorded sessions in `resources/` in browsers, `KARAOKE_DELAY_MS` behind the app (Docker, port 3000).** Electron-to-server transport is undecided.
 
 ## Internal docs
 
@@ -21,7 +21,7 @@ Topic-specific guidance lives next to the code so unrelated sessions aren't clut
 
 ## Commands
 
-Electron app: see `spotify-listener/NOTES.md`. Add other commands here as they appear.
+Electron app: see `spotify-listener/NOTES.md`. Server: see `karaoke-server/NOTES.md` (Docker only, never run npm on the host).
 
 ## Definition of done
 
@@ -34,7 +34,7 @@ A task is done only when:
 
 ## Architecture
 
-No code yet. Part-specific architecture lives in the folder docs above; keep only cross-folder concerns here (e.g. the Electron-to-server protocol once it exists).
+The only link between the two parts is `resources/sessions/<id>/{audio.ogg,lyrics.json}` (written by the listener, read-only to the server); its contract is in `spotify-listener/NOTES.md`. Part-specific architecture lives in the folder docs above; keep only cross-folder concerns here (e.g. the Electron-to-server protocol once it exists).
 
 ## Keeping this file current
 

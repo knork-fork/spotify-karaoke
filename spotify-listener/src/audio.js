@@ -3,6 +3,7 @@
 // (via PULSE_SINK, set before launch) and record its monitor with ffmpeg. A loopback keeps it audible.
 const { spawn, execFileSync } = require('child_process');
 const SINK = 'karaoke_capture';
+const BYTES_PER_MS = 44100 * 4 / 1000; // s16le stereo
 const SOUND_LEVEL = 200; // of 32768; above digital silence/dither
 
 function pactl(...args) {
@@ -55,10 +56,11 @@ async function start(file) {
   const rec = spawn('parec', ['-d', `${SINK}.monitor`, '--format=s16le', '--rate=44100', '--channels=2', '--latency-msec=50'],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   const enc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 's16le', '-ar', '44100', '-ac', '2', '-i', '-',
-    '-c:a', 'libopus', '-b:a', '128k', file], { stdio: ['pipe', 'ignore', 'inherit'] });
-  const state = { rec, lastSoundAt: 0 };
+    '-c:a', 'libopus', '-b:a', '128k', '-application', 'lowdelay', '-page_duration', '20000', '-flush_packets', '1', file], { stdio: ['pipe', 'ignore', 'inherit'] });
+  const state = { rec, lastSoundAt: 0, bytes: 0 };
   // Chromium keeps feeding silence while paused, so "samples arriving" says nothing: look at the level.
   rec.stdout.on('data', (buf) => {
+    state.bytes += buf.length;
     for (let i = 0; i + 1 < buf.length; i += 2) {
       if (Math.abs(buf.readInt16LE(i)) > SOUND_LEVEL) { state.lastSoundAt = Date.now(); return; }
     }
@@ -70,12 +72,18 @@ async function start(file) {
   return { startedAt: Date.now() };
 }
 
+// Recorded audio so far in ms (null when not recording). This is the session timeline: lyrics timestamps use it.
+const audioMs = () => (current ? current.bytes / BYTES_PER_MS : null);
+
+// Returns the final length in ms of what was recorded (null if nothing was recording).
 async function stop() {
-  if (!current) return;
+  if (!current) return null;
   const { rec, done } = current;
+  const st = current;
   current = null;
   rec.kill('SIGTERM'); // ends stdin of ffmpeg, which then finalises the file
   await done;
+  return st.bytes / BYTES_PER_MS;
 }
 
 // 'off' = no recorder, 'silent' = recorder running but no audible sound lately (paused), 'recording' = sound being captured.
@@ -84,4 +92,4 @@ function status() {
   return Date.now() - current.lastSoundAt < 1500 ? 'recording' : 'silent';
 }
 
-module.exports = { setup, teardown, start, stop, status, isMuted, setMuted };
+module.exports = { setup, teardown, start, stop, status, audioMs, isMuted, setMuted };
