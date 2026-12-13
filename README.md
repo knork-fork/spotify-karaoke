@@ -34,6 +34,14 @@ Log in to Spotify in the window that opens and play a song. The captured track i
 
 If the app crashes on start with a GPU error, use `npm run start:safe` instead.
 
+### Server
+
+From the repo root, start the karaoke server (port 3000):
+
+```bash
+docker compose up
+```
+
 ### Everyone else
 
 Nothing to set up. Open the server's address on your phone while on the same network.
