@@ -29,16 +29,22 @@ const READ = (minFontPx) => `(() => {
     const el = textEl(row);
     let alpha = 1;
     for (let e = el; e && e !== top.parentElement; e = e.parentElement) { const o = parseFloat(getComputedStyle(e).opacity); alpha *= Number.isNaN(o) ? 1 : o; }
+    // Hovered rows are underlined via an ancestor's text-decoration; the playing line is not, even when hovered.
+    let underline = false;
+    for (let e = el; e && !underline; e = e.parentElement) underline = getComputedStyle(e).textDecorationLine.includes('underline');
+    const cs = getComputedStyle(el);
+    let anc = 0; for (let e = el.parentElement; e; e = e.parentElement) if (getComputedStyle(e).textDecorationLine !== 'none') anc++;
+    const dbg = { w: cs.fontWeight, deco: cs.textDecorationLine, hover: row.matches(':hover'), anc };
     const m = getComputedStyle(el).color.match(/[\\d.]+/g).map(Number);
     const a = (m[3] === undefined ? 1 : m[3]) * alpha;
-    return { text: row.innerText.trim(), key: m.slice(0, 3).join(',') + '|' + a.toFixed(2), lum: (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) * a };
+    return { text: row.innerText.trim(), underline, dbg, key: m.slice(0, 3).join(',') + '|' + a.toFixed(2), lum: (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) * a };
   });
 })()`;
 
 const MIN_LYRIC_FONT_PX = 24;
 
 function startLiveLyrics(webContents, onText, { intervalMs = 150, onFound = () => {}, clock = () => null } = {}) {
-  let found = null, stopped = false, busy = false;
+  let lastRows = 0, lastPick = -1, lastDbg = '', found = null, stopped = false, busy = false;
   const setFound = (f) => { if (f !== found) { found = f; onFound(f); } };
   const timer = setInterval(async () => {
     if (stopped || busy || webContents.isDestroyed()) return;
@@ -49,7 +55,15 @@ function startLiveLyrics(webContents, onText, { intervalMs = 150, onFound = () =
       const t1 = clock();
       setFound(!!rows);
       if (!rows) return;
-      onText(toText(rows, pickHighlight(rows)), t0 == null || t1 == null ? null : (t0 + t1) / 2);
+      if (process.env.KARAOKE_DEBUG_LYRICS) { // style groups of the rows; logged only when they change
+        const groups = {};
+        rows.forEach((r, i) => (groups[[r.key, r.dbg.w, r.dbg.deco, r.dbg.hover, r.dbg.anc].join('/')] ||= []).push(i));
+        const line = JSON.stringify({ picked: pickHighlight(rows), groups: Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length > 6 ? v.length + ' rows' : v])) });
+        if (line !== lastDbg) { lastDbg = line; console.log('[lyrics-debug]', Date.now(), line); }
+      }
+      const picked = pickHighlight(rows, rows.length === lastRows ? lastPick : -1);
+      lastRows = rows.length; lastPick = picked;
+      onText(toText(rows, picked), t0 == null || t1 == null ? null : (t0 + t1) / 2);
     } finally { busy = false; }
   }, intervalMs);
   return () => { stopped = true; clearInterval(timer); };

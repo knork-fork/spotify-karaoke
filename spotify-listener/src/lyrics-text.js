@@ -11,16 +11,22 @@ function selectorFor(info) {
   return sel;
 }
 
-// rows: [{ text, key, lum }] where key identifies the row's text colour/opacity and lum is how bright it appears.
-// Spotify highlights the current line by styling it differently from the rest, so the highlighted row is the one
-// whose style is unique; if several are unique (e.g. fading by distance) the brightest wins. -1 = none highlighted.
-function pickHighlight(rows) {
-  const withText = rows.map((r, i) => ({ ...r, i })).filter((r) => r.text);
+// Spotify draws the playing line brightest (white) and fades colours in and out on hover and on line changes. Hovered
+// rows are underlined (an ancestor carries the underline), the playing line never is, so underlined rows are ignored. Of
+// the rest the brightest row wins, which also ignores rows still fading out from a hover (always dimmer than the
+// playing line). rows: [{ text, key, lum, underline? }]; key identifies colour/opacity, lum is the apparent brightness.
+// Rows tied for brightest (two lines mid-change) keep `prev` if it is one of them. Returns -1 for none.
+function pickHighlight(rows, prev = -1) {
+  const live = rows.map((r, i) => ({ ...r, i })).filter((r) => r.text && !r.underline);
+  if (live.length < 3) return -1;
   const counts = new Map();
-  for (const r of withText) counts.set(r.key, (counts.get(r.key) || 0) + 1);
-  const unique = withText.filter((r) => counts.get(r.key) === 1);
-  if (withText.length < 3 || !unique.length) return -1;
-  return unique.reduce((a, b) => (b.lum > a.lum ? b : a)).i;
+  for (const r of live) counts.set(r.key, (counts.get(r.key) || 0) + 1);
+  const modal = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  const max = Math.max(...live.map((r) => r.lum));
+  const top = live.filter((r) => r.lum === max);
+  if (top.some((r) => r.key === modal)) return -1;
+  if (top.length === 1) return top[0].i;
+  return top.some((r) => r.i === prev) ? prev : -1;
 }
 
 // One lyric per line, the highlighted one in markdown bold.
