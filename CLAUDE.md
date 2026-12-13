@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A local-network "karaoke" app that syncs everyone's Spotify: one host plays Spotify, and phones on the same network see timestamped lyrics (and optionally hear the audio) in sync. The folder name is not the app's name; no name is chosen yet.
 
-**Status: planned, no code yet** (repo has only `README.md`, `.env`, `.gitignore`, an empty `docker-compose.yml`). Stack and ports are undecided; replace this status line with the real stack, how it runs and ports once code lands.
+**Status: `spotify-listener/` (Electron) has a collector writing to `resources/`; `karaoke-server/` has no code yet.** Server stack, ports and transport are undecided.
 
 ## Internal docs
 
@@ -21,7 +21,7 @@ Topic-specific guidance lives next to the code so unrelated sessions aren't clut
 
 ## Commands
 
-None yet. Add build/run/test/lint commands here as they appear, including any wrapper scripts and what environment they run in.
+Electron app: see `spotify-listener/NOTES.md`. Add other commands here as they appear.
 
 ## Definition of done
 

@@ -1,0 +1,55 @@
+// Polls the rendered lyrics container and reports lyrics.txt content whenever it changes.
+const { pickHighlight, toText } = require('./lyrics-text');
+
+// Runs in the page. Finds the lyric rows in whatever view is showing them (song page, fullscreen lyrics, ...) by appearance:
+// the biggest group of >= 5 sibling elements with text in a large font (lyrics are drawn at ~30px+; menus, language
+// pickers and card lists are small). No markup knowledge needed, since Spotify's markup differs per view and even per run.
+// Row style = colour + opacity of the element holding the text, opacity multiplied up to the group's parent.
+const READ = (minFontPx) => `(() => {
+  const textEl = (row) => {
+    const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    let n; while ((n = w.nextNode())) if (n.textContent.trim()) return n.parentElement;
+    return row;
+  };
+  let rows = null;
+  for (const el of document.querySelectorAll('*')) {
+    if (el.children.length < 5 || (rows && el.children.length <= rows.length)) continue;
+    const kids = [...el.children];
+    const texty = kids.filter((k) => k.textContent.trim());
+    if (texty.length < 5) continue;
+    if (parseFloat(getComputedStyle(textEl(texty[0])).fontSize) < ${minFontPx}) continue;
+    if (parseFloat(getComputedStyle(textEl(texty[Math.floor(texty.length / 2)])).fontSize) < ${minFontPx}) continue;
+    rows = kids;
+  }
+  if (!rows) return null;
+  const top = rows[0].parentElement;
+  return rows.map((row) => {
+    const el = textEl(row);
+    let alpha = 1;
+    for (let e = el; e && e !== top.parentElement; e = e.parentElement) { const o = parseFloat(getComputedStyle(e).opacity); alpha *= Number.isNaN(o) ? 1 : o; }
+    const m = getComputedStyle(el).color.match(/[\\d.]+/g).map(Number);
+    const a = (m[3] === undefined ? 1 : m[3]) * alpha;
+    return { text: row.innerText.trim(), key: m.slice(0, 3).join(',') + '|' + a.toFixed(2), lum: (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) * a };
+  });
+})()`;
+
+const MIN_LYRIC_FONT_PX = 24;
+
+function startLiveLyrics(webContents, onText, { intervalMs = 500, onFound = () => {} } = {}) {
+  let last = null, found = null, stopped = false, busy = false;
+  const setFound = (f) => { if (f !== found) { found = f; onFound(f); } };
+  const timer = setInterval(async () => {
+    if (stopped || busy || webContents.isDestroyed()) return;
+    busy = true;
+    try {
+      const rows = await webContents.executeJavaScript(READ(MIN_LYRIC_FONT_PX)).catch(() => null);
+      setFound(!!rows);
+      if (!rows) return;
+      const text = toText(rows, pickHighlight(rows));
+      if (text !== last) { last = text; onText(text); }
+    } finally { busy = false; }
+  }, intervalMs);
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+module.exports = { startLiveLyrics };

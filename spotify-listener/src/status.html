@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; height: 28px; display: flex; align-items: center; gap: 20px; padding: 0 12px; box-sizing: border-box;
+         background: #121212; color: #b3b3b3; font: 12px system-ui, sans-serif; border-top: 1px solid #282828; overflow: hidden; white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #777; }
+  .ok .dot { background: #1ed760; } .warn .dot { background: #f5a623; } .bad .dot { background: #e5484d; }
+  #mute { font: inherit; color: #fff; background: #333; border: 0; border-radius: 4px; padding: 2px 10px; cursor: pointer; }
+  #mute.on { background: #e5484d; }
+  #mute:disabled { opacity: .4; cursor: default; }
+  #title { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<span id="audio"></span><span id="lyrics"></span><span id="title"></span><button id="mute">Mute</button>
+<script>
+  const AUDIO = {
+    recording: ['ok', 'Audio: recording'],
+    silent: ['warn', 'Audio: no sound'],
+    off: ['warn', 'Audio: not recording'],
+    unavailable: ['bad', 'Audio: capture unavailable'],
+  };
+  const LYRICS = {
+    synced: ['ok', 'Lyrics: recording'],
+    paused: ['warn', 'Lyrics: paused'],
+    pending: ['warn', 'Lyrics: not on screen, not recording'],
+    none: ['warn', 'Lyrics: no track'],
+  };
+  const show = (id, [cls, text]) => { const e = document.getElementById(id); e.className = cls; e.innerHTML = '<span class="dot"></span>'; e.append(text); };
+  const mute = document.getElementById('mute');
+  mute.onclick = () => window.karaoke.toggleMute();
+  window.karaoke.onStatus((s) => {
+    mute.textContent = s.muted ? 'Unmute' : 'Mute';
+    mute.className = s.muted ? 'on' : '';
+    mute.disabled = s.audio === 'unavailable';
+    show('audio', AUDIO[s.audio]);
+    show('lyrics', LYRICS[s.lyrics]);
+    document.getElementById('title').textContent = s.title || '';
+  });
+</script>

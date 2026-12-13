@@ -4,16 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working on anyt
 
 ## What this is
 
-A browser-like Electron app. It opens spotify.com with normal user login and has a built-in listener that captures the active track's timestamped lyrics (if they exist) and the audio, and streams both to the server in `karaoke-server/`.
+A browser-like Electron app. It opens spotify.com with normal user login and has a built-in listener that captures the active track's lyrics (scraped from the page, with the currently highlighted line marked) and the audio, and is meant to stream both to the server in `karaoke-server/`.
 
-Status: **concept only, no code yet.** Don't assume or invent stack, endpoints, message formats or names without asking the user.
+Status: **collector implemented, not yet streaming to the server.** Don't invent transport/endpoints to `karaoke-server/` without asking the user.
 
-Decided: normal Spotify login in the app; lyrics are only used when timestamped (synced) lyrics exist, so tracks without them must be handled.
-Undecided: how lyrics/audio are captured, transport to the server, tooling.
+Decided: normal Spotify login in the app. Lyrics are plain text with the live-highlighted line, not timestamped; songs without lyrics simply produce none.
+Undecided: transport to the server.
 
 ## Commands
 
-None yet.
+Config: repo-root `.env`, loaded by `main.js` via `process.loadEnvFile` (Electron's Node; existing env vars take precedence).
+
+Run in `spotify-listener/` (Node 18 host): `npm install`, `npm start`, `npm test` (node:test, `test/`). `npm run start:safe` adds `--in-process-gpu`, needed where the GPU process crashes (it did in the Claude Code sandbox).
 
 ## Definition of done
 
@@ -26,7 +28,14 @@ A task here is done only when:
 
 ## Architecture
 
-Nothing yet.
+Output goes to `../resources/` (override: `KARAOKE_OUTPUT_DIR`) and holds only the *current* song, overwritten on song change: `lyrics.txt` (scraped from the page DOM, one lyric per line, highlighted line in `**bold**`) and `audio.ogg`. No per-song folders. A song change is detected by media-session artist+title.
+
+- `src/main.js`: window + song-change orchestration. `src/preload.js` only polls `navigator.mediaSession` for title/artist plus the play/pause button's `data-testid` (will break if Spotify renames it).
+- Electron is the **castlabs Widevine fork** (`github:castlabs/electron-releases#v39.8.10+wvcus`), required for Spotify web playback. Pinned to 39 because the Electron 40+ installer needs a newer Node than the host's 18.
+- Lyrics come from scraping the rendered DOM, never from Spotify's network calls, and need no startup song or recorded markup. `live-lyrics.js` polls every `LYRICS_SCRAPE_INTERVAL_MS` (root `.env`, default 500) on *any* page and rewrites `lyrics.txt` on change. `READ` finds the lyric rows *by appearance*: the biggest group of >= 5 sibling elements with text at >= 24px. Spotify's markup differs per view (song page vs fullscreen lyrics) and even between runs, so never select by tag/class/test id (a generic selector once matched a language-picker list). Opening a `/track/*` page also clicks `button[aria-label="Lyrics"]` (`show-lyrics.js`); no warning if it's missing, since songs without lyrics have none. Navigations differing only in query string count as one (`onNavigate`).
+- Highlighted row = the row whose text colour/opacity is unique (`pickHighlight` in `lyrics-text.js`).
+- Window is a `BaseWindow` with two `WebContentsView`s: Spotify page plus a 28px status bar (audio/lyrics recording state only; the app records, it never displays lyrics) (`src/status.html`, fed by `status()` in `main.js` every 250 ms). A separate view, not injected into the page, so Spotify's DOM can't break or cover it.
+- Audio (`src/audio.js`, Linux/Pulse only): Chromium can't capture Widevine output, so a null sink `karaoke_capture` is created and `PULSE_SINK` routes the app to it; a loopback keeps it audible; `parec | ffmpeg` records its monitor. Idle null sinks emit no samples, so pauses are not in the file. The status bar's Mute button unloads the loopback (`setMuted` in `audio.js`), so the system hears nothing while the recorder, which reads the private sink's monitor, keeps going. Stale sinks from crashed runs are removed by name in `teardown()`.
 
 ## Keeping this file current
 
